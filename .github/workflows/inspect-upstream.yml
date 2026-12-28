@@ -1,0 +1,77 @@
+name: Inspect upstream sources
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Clone upstream projects
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p upstream inventory
+
+          git clone --depth 1 \
+            https://github.com/opa334/Dopamine.git \
+            upstream/Dopamine
+
+          git clone --depth 1 \
+            https://github.com/Revealer-team/Terminus.git \
+            upstream/Terminus
+
+          git -C upstream/Dopamine rev-parse HEAD \
+            > inventory/Dopamine-commit.txt
+
+          git -C upstream/Terminus rev-parse HEAD \
+            > inventory/Terminus-commit.txt
+
+          git -C upstream/Dopamine ls-files \
+            > inventory/Dopamine-files.txt
+
+          git -C upstream/Terminus ls-files \
+            > inventory/Terminus-files.txt
+
+          git -C upstream/Dopamine archive HEAD \
+            | gzip > inventory/Dopamine-source.tar.gz
+
+          git -C upstream/Terminus archive HEAD \
+            | gzip > inventory/Terminus-source.tar.gz
+
+      - name: Print Terminus information
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "===== DOPAMINE COMMIT ====="
+          cat inventory/Dopamine-commit.txt
+
+          echo "===== TERMINUS COMMIT ====="
+          cat inventory/Terminus-commit.txt
+
+          echo "===== TERMINUS FILES ====="
+          cat inventory/Terminus-files.txt
+
+          echo "===== TERMINUS README ====="
+          find upstream/Terminus -maxdepth 2 \
+            -type f -iname 'readme*' \
+            -exec sh -c '
+              for file do
+                echo "--- $file ---"
+                sed -n "1,300p" "$file"
+              done
+            ' sh {} +
+
+      - name: Save source information
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-source-info
+          path: inventory
+          if-no-files-found: error
