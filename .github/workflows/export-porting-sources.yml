@@ -1,0 +1,99 @@
+name: Export porting sources
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Clone pinned source revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p upstream review
+
+          git clone --depth 1 \
+            https://github.com/opa334/Dopamine.git \
+            upstream/Dopamine
+
+          git clone --depth 1 \
+            https://github.com/Revealer-team/Terminus.git \
+            upstream/Terminus
+
+          test "$(git -C upstream/Dopamine rev-parse HEAD)" = \
+            "85bbf5362027148520763b7e405b79a1bc48183a"
+
+          test "$(git -C upstream/Terminus rev-parse HEAD)" = \
+            "e7814d9e1846b153881402d0c6b0c071b9c1f096"
+
+      - name: Export the relevant source files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          append_file() {
+            local repository="$1"
+            local output="$2"
+            local file="$3"
+
+            {
+              printf '\n\n'
+              printf '============================================================\n'
+              printf 'FILE: %s\n' "$file"
+              printf '============================================================\n\n'
+              cat "upstream/$repository/$file"
+            } >> "$output"
+          }
+
+          : > review/Terminus-porting-review.txt
+          : > review/Dopamine-porting-review.txt
+
+          git -C upstream/Terminus ls-files |
+            grep -E \
+              '^(readme\.md|LICENSE\.txt|Terminus\.xcodeproj/project\.pbxproj|demo/Demo\.xcodeproj/project\.pbxproj|device_profiles/.*\.(json|md)|sources/.*\.(c|h|m)|demo/app/.*\.(c|h|m|swift|plist)|demo/app/bridging_header\.h|demo/Demo\.xcodeproj/project\.xcworkspace/contents\.xcworkspacedata|src/(main\.m|info\.plist))$' |
+            while IFS= read -r file; do
+              append_file Terminus \
+                review/Terminus-porting-review.txt "$file"
+            done
+
+          for file in \
+            Makefile \
+            Application/Makefile \
+            .github/workflows/main.yml \
+            Application/Dopamine/Info.plist \
+            Application/Dopamine/Dopamine.entitlements \
+            Application/Dopamine/Jailbreak/DOExploit.h \
+            Application/Dopamine/Jailbreak/DOExploit.m \
+            Application/Dopamine/Jailbreak/DOExploitManager.h \
+            Application/Dopamine/Jailbreak/DOExploitManager.m \
+            Application/Dopamine/Jailbreak/DOJailbreaker.h \
+            Application/Dopamine/Jailbreak/DOJailbreaker.m \
+            Application/Dopamine/Exploits/ClearSword/ClearSword.h \
+            Application/Dopamine/Exploits/ClearSword/ClearSword.m \
+            Application/Dopamine/Exploits/Titan/Titan.h \
+            Application/Dopamine/Exploits/Titan/Titan.m \
+            BaseBin/libjailbreak/src/libjailbreak.h \
+            BaseBin/libjailbreak/src/primitives.h \
+            BaseBin/libjailbreak/src/primitives_external.h \
+            BaseBin/libjailbreak/src/kernel.h \
+            BaseBin/libjailbreak/src/info.h
+          do
+            append_file Dopamine \
+              review/Dopamine-porting-review.txt "$file"
+          done
+
+          wc -l review/*.txt
+
+      - name: Upload text files
+        uses: actions/upload-artifact@v4
+        with:
+          name: porting-source-review
+          path: review/*.txt
+          if-no-files-found: error
