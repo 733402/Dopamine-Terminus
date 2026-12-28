@@ -1,0 +1,185 @@
+name: Build Terminus probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Download pinned Terminus source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          git init work/Terminus
+          git -C work/Terminus remote add origin \
+            https://github.com/Revealer-team/Terminus.git
+          git -C work/Terminus fetch --depth 1 origin \
+            e7814d9e1846b153881402d0c6b0c071b9c1f096
+          git -C work/Terminus checkout --detach FETCH_HEAD
+          test "$(git -C work/Terminus rev-parse HEAD)" = \
+            "e7814d9e1846b153881402d0c6b0c071b9c1f096"
+          xcodebuild -version
+
+      - name: Configure the A14 experimental probe
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          project = Path("work/Terminus/Terminus.xcodeproj/project.pbxproj")
+          text = project.read_text()
+          assert text.count("com.0xjohnny.Terminus") == 2
+          text = text.replace(
+              "com.0xjohnny.Terminus",
+              "com.733402.TerminusProbe"
+          )
+          project.write_text(text)
+
+          info = Path("work/Terminus/src/info.plist")
+          text = info.read_text()
+          assert text.count("<string>Terminus</string>") == 1
+          text = text.replace(
+              "<string>Terminus</string>",
+              "<string>TerminusProbe</string>"
+          )
+          info.write_text(text)
+
+          main = Path("work/Terminus/src/main.m")
+          text = main.read_text()
+
+          old = """- (void)run
+          {
+              if (self.running || self.stopping) return;
+          """
+
+          new = """- (void)run
+          {
+              if (self.running || self.stopping) return;
+
+              NSString *probeMachine = SystemValue("hw.machine");
+              NSString *probeBuild = SystemValue("kern.osversion");
+
+              if (![probeMachine isEqualToString:@"iPhone13,3"] ||
+                  ![probeBuild isEqualToString:@"24A446"]) {
+                  self.output.text = [NSString stringWithFormat:
+                      @"TerminusProbe\\n\\nExperimental target lock.\\n"
+                       "Expected: iPhone13,3 / 24A446\\n"
+                       "Found: %@ / %@\\n\\n"
+                       "No exploit operation was attempted.\\n",
+                      probeMachine, probeBuild];
+                  self.runButton.enabled = NO;
+                  [self.runButton setTitle:@"UNSUPPORTED"
+                                   forState:UIControlStateNormal];
+                  return;
+              }
+          """
+
+          assert text.count(old) == 1
+          text = text.replace(old, new)
+
+          old_finish = """          dispatch_async(dispatch_get_main_queue(), ^{
+                  self.running = NO;
+                  if (self.stopping) return;
+          """
+
+          new_finish = """          dispatch_async(dispatch_get_main_queue(), ^{
+                  NSString *probeLog = [NSHomeDirectory()
+                      stringByAppendingPathComponent:
+                          @"Documents/TerminusProbe.log"];
+                  [self.output.text writeToFile:probeLog
+                                     atomically:YES
+                                       encoding:NSUTF8StringEncoding
+                                          error:nil];
+
+                  self.running = NO;
+                  if (self.stopping) return;
+          """
+
+          assert text.count(old_finish) == 1
+          text = text.replace(old_finish, new_finish)
+          main.write_text(text)
+          PY
+
+      - name: Compile the unsigned probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd work/Terminus
+
+          xcodebuild \
+            -project Terminus.xcodeproj \
+            -scheme Terminus \
+            -configuration Debug \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+          test -d build/Build/Products/Debug-iphoneos/Terminus.app
+
+      - name: Package IPA and corresponding source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist Payload
+
+          cp -R \
+            work/Terminus/build/Build/Products/Debug-iphoneos/Terminus.app \
+            Payload/TerminusProbe.app
+
+          /usr/bin/zip -qry \
+            dist/TerminusProbe-iPhone13,3-24A446-unsigned.ipa \
+            Payload
+
+          tar \
+            --exclude='.git' \
+            --exclude='build' \
+            -czf dist/TerminusProbe-source.tar.gz \
+            -C work Terminus
+
+          cp work/Terminus/LICENSE.txt dist/TERMINUS-LICENSE.txt
+          cp .github/workflows/build-probe.yml dist/build-probe.yml
+
+          cat > dist/BUILD-INFO.txt <<'EOF'
+          Experimental Terminus hardware probe.
+          Target: iPhone13,3, iOS 27.0.1, build 24A446.
+          Terminus commit: e7814d9e1846b153881402d0c6b0c071b9c1f096
+
+          This is NOT Dopamine yet.
+          READY confirms initialization of Terminus kernel read/write.
+          It does not confirm that every Dopamine stage will work.
+
+          The IPA is unsigned. Sign it with your own development certificate
+          and a provisioning profile containing your device UDID.
+          EOF
+
+          shasum -a 256 \
+            dist/TerminusProbe-iPhone13,3-24A446-unsigned.ipa \
+            dist/TerminusProbe-source.tar.gz \
+            > dist/SHA256SUMS.txt
+
+          ls -lh dist
+
+      - name: Upload probe and source
+        uses: actions/upload-artifact@v4
+        with:
+          name: TerminusProbe-iPhone13,3-24A446
+          path: dist
+          if-no-files-found: error
