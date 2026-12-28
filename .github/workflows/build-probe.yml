@@ -1,3 +1,4 @@
+
 name: Build Terminus probe
 
 on:
@@ -42,8 +43,10 @@ jobs:
 
           project = Path("work/Terminus/Terminus.xcodeproj/project.pbxproj")
           text = project.read_text()
+
           assert text.count("com.0xjohnny.Terminus") == 2, \
               "Terminus bundle identifier not found twice"
+
           text = text.replace(
               "com.0xjohnny.Terminus",
               "com.733402.TerminusProbe"
@@ -52,8 +55,10 @@ jobs:
 
           info = Path("work/Terminus/src/info.plist")
           text = info.read_text()
+
           assert text.count("<string>Terminus</string>") == 1, \
               "Terminus display name not found"
+
           text = text.replace(
               "<string>Terminus</string>",
               "<string>TerminusProbe</string>"
@@ -94,6 +99,7 @@ jobs:
           text = text.replace(old, new, 1)
 
           finish_marker = "if (self.stopping) return;"
+
           assert text.count(finish_marker) == 1, \
               "finish() logging anchor not found"
 
@@ -112,6 +118,37 @@ jobs:
           )
 
           main.write_text(text)
+          PY
+
+      # FIX: Xcode 27.0 deployment target warning
+      - name: Fix Xcode deployment target
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          project = Path(
+              "work/Terminus/Terminus.xcodeproj/project.pbxproj"
+          )
+
+          text = project.read_text()
+
+          old = "IPHONEOS_DEPLOYMENT_TARGET = 27.0;"
+          new = "IPHONEOS_DEPLOYMENT_TARGET = 26.5;"
+
+          count = text.count(old)
+
+          if count == 0:
+              raise SystemExit(
+                  "Could not find iOS 27.0 deployment target"
+              )
+
+          text = text.replace(old, new)
+          project.write_text(text)
+
+          print(f"Updated {count} deployment target settings")
           PY
 
       - name: Compile the unsigned probe
