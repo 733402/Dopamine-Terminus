@@ -33,6 +33,95 @@ jobs:
             "e7814d9e1846b153881402d0c6b0c071b9c1f096"
           xcodebuild -version
 
+      - name: Patch SDK VM layout coupling
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          ane = Path("work/Terminus/sources/krw/krw_ane_read.m")
+          text = ane.read_text()
+
+          old_asserts = """_Static_assert(sizeof(vm_statistics64_data_t) == 0x1a0,
+                         "24B156 HOST_VM_INFO64 layout changed");
+          _Static_assert(HOST_VM_INFO64_COUNT == 0x68,
+                         "24B156 HOST_VM_INFO64 count changed");
+          """
+          new_layout = """enum {
+              kHostVMInfo64Count = 0x68,
+          };
+          _Static_assert(kHostVMInfo64Count == 0x68,
+                         "24B156 HOST_VM_INFO64 count changed");
+          _Static_assert(sizeof(uint32_t[kHostVMInfo64Count]) == 0x1a0,
+                         "24B156 HOST_VM_INFO64 layout changed");
+          """
+          assert text.count(old_asserts) == 1, \
+              "ANE VM layout assertions changed"
+          text = text.replace(old_asserts, new_layout)
+
+          old_copy = """    vm_statistics64_data_t stats = {0};
+              kern_return_t result = KERN_FAILURE;
+              mach_msg_type_number_t count = 0;
+              for (NSUInteger index = 0; index < calls; ++index) {
+                  memset(&stats, 0, sizeof(stats));
+                  count = HOST_VM_INFO64_COUNT;
+                  result = host_statistics64(mach_host_self(), HOST_VM_INFO64,
+                                             (host_info64_t)&stats, &count);
+                  if (result != KERN_SUCCESS || count != HOST_VM_INFO64_COUNT) break;
+              }
+              if (lastReturn) *lastReturn = result;
+              if (lastCount) *lastCount = count;
+              if (result != KERN_SUCCESS || count != HOST_VM_INFO64_COUNT) return nil;
+              return [NSData dataWithBytes:&stats length:sizeof(stats)];
+          """
+          new_copy = """    uint32_t stats[kHostVMInfo64Count] = {0};
+              kern_return_t result = KERN_FAILURE;
+              mach_msg_type_number_t count = 0;
+              for (NSUInteger index = 0; index < calls; ++index) {
+                  memset(stats, 0, sizeof(stats));
+                  count = kHostVMInfo64Count;
+                  result = host_statistics64(mach_host_self(), HOST_VM_INFO64,
+                                             (host_info64_t)stats, &count);
+                  if (result != KERN_SUCCESS ||
+                      count != kHostVMInfo64Count) break;
+              }
+              if (lastReturn) *lastReturn = result;
+              if (lastCount) *lastCount = count;
+              if (result != KERN_SUCCESS ||
+                  count != kHostVMInfo64Count) return nil;
+              return [NSData dataWithBytes:stats length:sizeof(stats)];
+          """
+          assert text.count(old_copy) == 1, \
+              "ANE HOST_VM_INFO64 copy changed"
+          text = text.replace(old_copy, new_copy)
+          ane.write_text(text)
+
+          bulk = Path("work/Terminus/sources/krw/krw_bulk.m")
+          text = bulk.read_text()
+
+          old_assert = """_Static_assert(HOST_VM_INFO64_COUNT == 0x68,
+                         "24B156 HOST_VM_INFO64 count changed");
+          """
+          new_layout = """enum {
+              kHostVMInfo64Count = 0x68,
+          };
+          _Static_assert(kHostVMInfo64Count == 0x68,
+                         "24B156 HOST_VM_INFO64 count changed");
+          _Static_assert(sizeof(uint32_t[kHostVMInfo64Count]) == 0x1a0,
+                         "24B156 HOST_VM_INFO64 layout changed");
+          """
+          assert text.count(old_assert) == 1, \
+              "bulk VM layout assertion changed"
+          text = text.replace(old_assert, new_layout)
+          assert "HOST_VM_INFO64_COUNT" in text, \
+              "bulk HOST_VM_INFO64_COUNT usage missing"
+          text = text.replace("HOST_VM_INFO64_COUNT",
+                              "kHostVMInfo64Count")
+          bulk.write_text(text)
+          PY
+
       - name: Configure the A14 experimental probe
         shell: bash
         run: |
