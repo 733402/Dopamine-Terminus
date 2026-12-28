@@ -1,4 +1,3 @@
-
 name: Build Terminus probe
 
 on:
@@ -13,6 +12,9 @@ jobs:
     timeout-minutes: 45
 
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -161,7 +163,6 @@ jobs:
           {
               if (self.running || self.stopping) return;
           """
-
           new = """- (void)run
           {
               if (self.running || self.stopping) return;
@@ -188,7 +189,6 @@ jobs:
           text = text.replace(old, new, 1)
 
           finish_marker = "if (self.stopping) return;"
-
           assert text.count(finish_marker) == 1, \
               "finish() logging anchor not found"
 
@@ -223,12 +223,10 @@ jobs:
           )
 
           text = project.read_text()
-
           old = "IPHONEOS_DEPLOYMENT_TARGET = 27.0;"
           new = "IPHONEOS_DEPLOYMENT_TARGET = 26.5;"
 
           count = text.count(old)
-
           if count == 0:
               raise SystemExit(
                   "Could not find iOS 27.0 deployment target"
