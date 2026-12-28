@@ -42,7 +42,8 @@ jobs:
 
           project = Path("work/Terminus/Terminus.xcodeproj/project.pbxproj")
           text = project.read_text()
-          assert text.count("com.0xjohnny.Terminus") == 2
+          assert text.count("com.0xjohnny.Terminus") == 2, \
+              "Terminus bundle identifier not found twice"
           text = text.replace(
               "com.0xjohnny.Terminus",
               "com.733402.TerminusProbe"
@@ -51,7 +52,8 @@ jobs:
 
           info = Path("work/Terminus/src/info.plist")
           text = info.read_text()
-          assert text.count("<string>Terminus</string>") == 1
+          assert text.count("<string>Terminus</string>") == 1, \
+              "Terminus display name not found"
           text = text.replace(
               "<string>Terminus</string>",
               "<string>TerminusProbe</string>"
@@ -88,29 +90,27 @@ jobs:
               }
           """
 
-          assert text.count(old) == 1
-          text = text.replace(old, new)
+          assert text.count(old) == 1, "run() target-lock anchor not found"
+          text = text.replace(old, new, 1)
 
-          old_finish = """          dispatch_async(dispatch_get_main_queue(), ^{
-                  self.running = NO;
-                  if (self.stopping) return;
+          finish_marker = "if (self.stopping) return;"
+          assert text.count(finish_marker) == 1, \
+              "finish() logging anchor not found"
+
+          log_code = """NSString *probeLog = [NSHomeDirectory()
+              stringByAppendingPathComponent:@"Documents/TerminusProbe.log"];
+          [self.output.text writeToFile:probeLog
+                           atomically:YES
+                             encoding:NSUTF8StringEncoding
+                                error:nil];
           """
 
-          new_finish = """          dispatch_async(dispatch_get_main_queue(), ^{
-                  NSString *probeLog = [NSHomeDirectory()
-                      stringByAppendingPathComponent:
-                          @"Documents/TerminusProbe.log"];
-                  [self.output.text writeToFile:probeLog
-                                     atomically:YES
-                                       encoding:NSUTF8StringEncoding
-                                          error:nil];
+          text = text.replace(
+              finish_marker,
+              log_code + finish_marker,
+              1
+          )
 
-                  self.running = NO;
-                  if (self.stopping) return;
-          """
-
-          assert text.count(old_finish) == 1
-          text = text.replace(old_finish, new_finish)
           main.write_text(text)
           PY
 
